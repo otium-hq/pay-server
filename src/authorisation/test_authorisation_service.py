@@ -13,8 +13,8 @@ from src.card.card_service import CardService
 # Test IMK, never a real key
 TEST_IMK: Final[bytes] = bytes.fromhex("0123456789ABCDEFFEDCBA9876543210")
 
-# Reason: captured from the emv-card-simulator lib (Visa contactless profile, CVN 18),
-# personalised with MK_AC = Option A of TEST_IMK for this PAN/PSN, see tests/fixtures/CaptureArqc.java
+# Reason: qVSDC GPO of the emv-card-simulator card personalised exactly like pay-client does it (Visa AID,
+# online-only, CVN 18) from POST /cards card #1 of TEST_IMK, see tests/fixtures/CaptureArqc.java
 CAPTURED_REQUEST: Final[dict[str, object]] = {
     "pan": "4761739001010010",
     "psn": "01",
@@ -27,10 +27,10 @@ CAPTURED_REQUEST: Final[dict[str, object]] = {
         "9A": "261207",
         "9C": "00",
         "9F37": "12345678",
-        "82": "2000",
+        "82": "0000",
         "9F36": "00F1",
-        "9F10": "06011203A01002",
-        "9F26": "6C486E3BA202C98F",
+        "9F10": "06011203A01000",
+        "9F26": "6A1A59D613608C27",
     },
 }
 

@@ -1,6 +1,9 @@
 from fastapi.testclient import TestClient
 
-from src.authorisation.test_authorisation_service import CONTACT_REQUEST
+from src.authorisation.test_authorisation_service import (
+    CAPTURED_REQUEST,
+    CONTACT_REQUEST,
+)
 from tests.conftest import TEST_OWNER_TOKEN
 
 
@@ -27,3 +30,17 @@ def test_post_authorisations_declines_unissued_card(client: TestClient) -> None:
 
     # Assert
     assert response.json() == expected
+
+
+def test_post_authorisations_approves_pay_client_tap(client: TestClient) -> None:
+    """A qVSDC tap from a card personalised like pay-client does is approved; emvpt only uses the decision."""
+    # Arrange
+    client.post("/cards", headers={"Authorization": f"Bearer {TEST_OWNER_TOKEN}"})
+    expected = (True, "3030")
+
+    # Act
+    response = client.post("/authorisations", json=CAPTURED_REQUEST)
+
+    # Assert
+    actual = (response.json()["approved"], response.json()["arc"])
+    assert actual == expected
