@@ -56,12 +56,16 @@ class AuthorisationService:
         self.imk = imk
 
     def authorise(self, request: AuthorisationRequest) -> AuthorisationResponse:
-        """Approve with a CVN 18 Method 2 ARPC; decline unknown cards and bad ARQCs with ARC 3035."""
-        known = self.cards.is_issued(request.pan, request.psn)
-        if not known or not verify_arqc(self.imk, request):
+        """Approve with a CVN 18 Method 2 ARPC; decline unknown cards, replays and bad ARQCs with ARC 3035."""
+        if not self._is_fresh_tap_of_issued_card(request) or not verify_arqc(
+            self.imk, request
+        ):
             return AuthorisationResponse(
                 approved=False, arc=DECLINED_ARC, arpc=None, csu=None
             )
+        # Reason: only approved taps move the ATC, so a forged high ATC can't lock out the card
+        atc = int(request.tags.tag_9f36, 16)
+        self.cards.record_approved_atc(request.pan, request.psn, atc)
         arpc = _card(self.imk, request).generate_arpc(
             tag_9f26=bytes.fromhex(request.tags.tag_9f26),
             tag_9f36=bytes.fromhex(request.tags.tag_9f36),
@@ -70,6 +74,13 @@ class AuthorisationService:
         return AuthorisationResponse(
             approved=True, arc=APPROVED_ARC, arpc=arpc.hex().upper(), csu=CSU
         )
+
+    def _is_fresh_tap_of_issued_card(self, request: AuthorisationRequest) -> bool:
+        """Card is ours and its ATC is higher than its last approved one, the way issuers stop replays."""
+        if not self.cards.is_issued(request.pan, request.psn):
+            return False
+        last_atc = self.cards.last_approved_atc(request.pan, request.psn)
+        return last_atc is None or int(request.tags.tag_9f36, 16) > last_atc
 
 
 def verify_arqc(imk: bytes, request: AuthorisationRequest) -> bool:

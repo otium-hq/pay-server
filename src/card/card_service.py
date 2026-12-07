@@ -38,6 +38,8 @@ class CardService:
         self.db.execute(
             "CREATE TABLE IF NOT EXISTS cards ("
             "pan TEXT NOT NULL, psn TEXT NOT NULL, expiry TEXT NOT NULL, profile TEXT NOT NULL, "
+            # Reason: ATC of the last approved tap, so replays (ATC not higher) can be declined; NULL until the first one
+            "last_atc INTEGER, "
             "PRIMARY KEY (pan, psn))"
         )
 
@@ -75,6 +77,21 @@ class CardService:
             "SELECT 1 FROM cards WHERE pan = ? AND psn = ?", (pan, psn)
         ).fetchone()
         return row is not None
+
+    def last_approved_atc(self, pan: str, psn: str) -> int | None:
+        """ATC of the card's last approved tap, None before its first approval."""
+        (atc,) = self.db.execute(
+            "SELECT last_atc FROM cards WHERE pan = ? AND psn = ?", (pan, psn)
+        ).fetchone()
+        return None if atc is None else int(atc)
+
+    def record_approved_atc(self, pan: str, psn: str, atc: int) -> None:
+        """Remember the ATC of an approved tap."""
+        with self.db:
+            self.db.execute(
+                "UPDATE cards SET last_atc = ? WHERE pan = ? AND psn = ?",
+                (atc, pan, psn),
+            )
 
 
 def _luhn_check_digit(body: str) -> str:

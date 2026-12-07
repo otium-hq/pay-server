@@ -119,3 +119,60 @@ def test_authorise_declines_unknown_card() -> None:
 
     # Assert
     assert actual == expected
+
+
+# Reason: second tap of the CaptureArqc card, its ATC (9F36) is one higher than CAPTURED_REQUEST's
+SECOND_TAP_REQUEST: Final[dict[str, object]] = {
+    "pan": "4761739001010010",
+    "psn": "01",
+    "tags": {
+        **CAPTURED_REQUEST["tags"],  # type: ignore[dict-item]
+        "9F36": "00F2",
+        "9F26": "90BF758722D76C3A",
+    },
+}
+
+
+def test_authorise_declines_replayed_tap() -> None:
+    """The same ATC twice is a replay: the second one is declined."""
+    # Arrange
+    service = _service_with_fixture_card()
+    request = AuthorisationRequest.model_validate(CAPTURED_REQUEST)
+    service.authorise(request)
+    expected = AuthorisationResponse(approved=False, arc="3035", arpc=None, csu=None)
+
+    # Act
+    actual = service.authorise(request)
+
+    # Assert
+    assert actual == expected
+
+
+def test_authorise_approves_higher_atc() -> None:
+    """The card's next tap, with a higher ATC, is approved after the first."""
+    # Arrange
+    service = _service_with_fixture_card()
+    service.authorise(AuthorisationRequest.model_validate(CAPTURED_REQUEST))
+    request = AuthorisationRequest.model_validate(SECOND_TAP_REQUEST)
+
+    # Act
+    actual = service.authorise(request).approved
+
+    # Assert
+    assert actual is True
+
+
+def test_authorise_ignores_atc_of_declined_tap() -> None:
+    """A forged tap with a high ATC is declined and doesn't lock out the card's real taps."""
+    # Arrange
+    service = _service_with_fixture_card()
+    forged = AuthorisationRequest.model_validate(CAPTURED_REQUEST)
+    forged.tags.tag_9f36 = "FFFF"
+    service.authorise(forged)
+    request = AuthorisationRequest.model_validate(CAPTURED_REQUEST)
+
+    # Act
+    actual = service.authorise(request).approved
+
+    # Assert
+    assert actual is True
