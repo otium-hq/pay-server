@@ -1,11 +1,18 @@
-from src.authorisation.authorisation_service import AuthorisationRequest, verify_arqc
+from typing import Final
+
+from src.authorisation.authorisation_service import (
+    AuthorisationRequest,
+    AuthorisationResponse,
+    authorise,
+    verify_arqc,
+)
 
 # Test IMK, never a real key
-TEST_IMK = bytes.fromhex("0123456789ABCDEFFEDCBA9876543210")
+TEST_IMK: Final[bytes] = bytes.fromhex("0123456789ABCDEFFEDCBA9876543210")
 
 # Reason: captured from the emv-card-simulator lib (Visa contactless profile, CVN 18),
 # personalised with MK_AC = Option A of TEST_IMK for this PAN/PSN, see tests/fixtures/CaptureArqc.java
-CAPTURED_REQUEST = {
+CAPTURED_REQUEST: Final[dict[str, object]] = {
     "pan": "4761739001010010",
     "psn": "01",
     "tags": {
@@ -35,3 +42,54 @@ def test_verify_arqc_accepts_simulator_cryptogram() -> None:
 
     # Assert
     assert verified is True
+
+
+# Reason: contact flow GENERATE AC of the same card, see tests/fixtures/ContactArpc.java. The card
+# accepted ARPC FBF8F182 with CSU 00000000 in EXTERNAL AUTHENTICATE (9000), so it's checked on the card, not just by pyemv.
+CONTACT_REQUEST: Final[dict[str, object]] = {
+    "pan": "4761739001010010",
+    "psn": "01",
+    "tags": {
+        "9F02": "000000001000",
+        "9F03": "000000000000",
+        "9F1A": "0840",
+        "95": "0000000000",
+        "5F2A": "0840",
+        "9A": "261207",
+        "9C": "00",
+        "9F37": "12345678",
+        "82": "3C00",
+        "9F36": "00F1",
+        "9F10": "06011203A4A002",
+        "9F26": "D01C6A8AB4621B46",
+    },
+}
+
+
+def test_authorise_approves_with_arpc_the_card_accepts() -> None:
+    """A valid ARQC is approved with ARC 3030 and the Method 2 ARPC over CSU 00000000."""
+    # Arrange
+    request = AuthorisationRequest.model_validate(CONTACT_REQUEST)
+    expected = AuthorisationResponse(
+        approved=True, arc="3030", arpc="FBF8F182", csu="00000000"
+    )
+
+    # Act
+    actual = authorise(TEST_IMK, request)
+
+    # Assert
+    assert actual == expected
+
+
+def test_authorise_declines_tampered_cryptogram() -> None:
+    """An ARQC that doesn't verify is declined with ARC 3035 and no ARPC/CSU."""
+    # Arrange
+    request = AuthorisationRequest.model_validate(CONTACT_REQUEST)
+    request.tags.tag_9f26 = "D01C6A8AB4621B47"
+    expected = AuthorisationResponse(approved=False, arc="3035", arpc=None, csu=None)
+
+    # Act
+    actual = authorise(TEST_IMK, request)
+
+    # Assert
+    assert actual == expected
