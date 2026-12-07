@@ -4,6 +4,7 @@ import os
 from datetime import UTC, datetime
 from typing import override
 from ipaddress import IPv4Address
+from pathlib import Path
 
 from pydantic import BaseModel
 import yaml
@@ -24,6 +25,7 @@ class Config(BaseModel):  # noqa: D101
     host: IPv4Address
     e2e: bool
     reload: bool
+    db_path: Path
 
 
 class _ConfigMap(BaseModel):

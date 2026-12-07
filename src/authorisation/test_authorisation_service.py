@@ -1,11 +1,14 @@
+import sqlite3
+from datetime import date
 from typing import Final
 
 from src.authorisation.authorisation_service import (
     AuthorisationRequest,
     AuthorisationResponse,
-    authorise,
+    AuthorisationService,
     verify_arqc,
 )
+from src.card.card_service import CardService
 
 # Test IMK, never a real key
 TEST_IMK: Final[bytes] = bytes.fromhex("0123456789ABCDEFFEDCBA9876543210")
@@ -44,6 +47,13 @@ def test_verify_arqc_accepts_simulator_cryptogram() -> None:
     assert verified is True
 
 
+def _service_with_fixture_card() -> AuthorisationService:
+    """Authorisation service whose registry holds the fixture card, the first card issued (4761739001010010/01)."""
+    cards = CardService(sqlite3.connect(":memory:"), TEST_IMK)
+    cards.issue(date(2026, 12, 7))
+    return AuthorisationService(cards, TEST_IMK)
+
+
 # Reason: contact flow GENERATE AC of the same card, see tests/fixtures/ContactArpc.java. The card
 # accepted ARPC FBF8F182 with CSU 00000000 in EXTERNAL AUTHENTICATE (9000), so it's checked on the card, not just by pyemv.
 CONTACT_REQUEST: Final[dict[str, object]] = {
@@ -75,7 +85,7 @@ def test_authorise_approves_with_arpc_the_card_accepts() -> None:
     )
 
     # Act
-    actual = authorise(TEST_IMK, request)
+    actual = _service_with_fixture_card().authorise(request)
 
     # Assert
     assert actual == expected
@@ -89,7 +99,23 @@ def test_authorise_declines_tampered_cryptogram() -> None:
     expected = AuthorisationResponse(approved=False, arc="3035", arpc=None, csu=None)
 
     # Act
-    actual = authorise(TEST_IMK, request)
+    actual = _service_with_fixture_card().authorise(request)
+
+    # Assert
+    assert actual == expected
+
+
+def test_authorise_declines_unknown_card() -> None:
+    """A valid ARQC from a card this server never issued is still declined."""
+    # Arrange
+    service = AuthorisationService(
+        CardService(sqlite3.connect(":memory:"), TEST_IMK), TEST_IMK
+    )
+    request = AuthorisationRequest.model_validate(CONTACT_REQUEST)
+    expected = AuthorisationResponse(approved=False, arc="3035", arpc=None, csu=None)
+
+    # Act
+    actual = service.authorise(request)
 
     # Assert
     assert actual == expected

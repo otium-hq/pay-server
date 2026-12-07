@@ -17,3 +17,4 @@ wheels/
 **/.coverage
 secrets.env
 .pytest_cache
+*.db

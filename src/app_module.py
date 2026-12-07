@@ -1,8 +1,17 @@
+import sqlite3
+
 from fastapi import FastAPI
+from pydantic import SecretStr
+
 from src.app_controller import AppController
+from src.authorisation.authorisation_controller import AuthorisationController
+from src.authorisation.authorisation_service import AuthorisationService
+from src.card.card_controller import CardController
+from src.card.card_service import CardService
 from src.config import load_config, LogLevel
 from pydantic_settings import BaseSettings
 from ipaddress import IPv4Address
+from pathlib import Path
 
 
 class Settings(BaseSettings):  # type: ignore[explicit-any]  # upstream: pydantic-settings PRs #557/#559 reverted Any fix
@@ -13,6 +22,10 @@ class Settings(BaseSettings):  # type: ignore[explicit-any]  # upstream: pydanti
     host: IPv4Address
     e2e: bool
     reload: bool
+    db_path: Path
+    # Secrets, read from the environment (see template-secrets.env)
+    pay_imk: SecretStr
+    pay_owner_token: SecretStr
 
 
 class AppModule:
@@ -27,12 +40,24 @@ class AppModule:
             host=config.host,
             e2e=config.e2e,
             reload=config.reload,
+            db_path=config.db_path,
         )
 
     def import_module(self, app: FastAPI) -> None:
         """Register the routes."""
         app_controller = AppController()
         app.include_router(app_controller.router)
+        # Reason: check_same_thread off because the app's loop thread isn't the one that built it;
+        # the controllers are async, so the connection is still only used by one thread at a time
+        db = sqlite3.connect(self.settings.db_path, check_same_thread=False)
+        imk = bytes.fromhex(self.settings.pay_imk.get_secret_value())
+        cards = CardService(db, imk)
+        card_controller = CardController(cards, self.settings.pay_owner_token)
+        app.include_router(card_controller.router)
+        authorisation_controller = AuthorisationController(
+            AuthorisationService(cards, imk)
+        )
+        app.include_router(authorisation_controller.router)
 
     def create_app(self) -> FastAPI:
         """Create and configure the basic FastAPI application."""

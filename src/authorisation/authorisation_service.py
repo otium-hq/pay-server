@@ -3,6 +3,8 @@ from typing import Final
 from pydantic import BaseModel, ConfigDict, Field
 from pyemv.cvn import VisaCVN18
 
+from src.card.card_service import CardService
+
 APPROVED_ARC: Final[str] = "3030"
 DECLINED_ARC: Final[str] = "3035"
 # Reason: the CSU has no card-status updates to carry yet, so it's all zeros (contract)
@@ -45,20 +47,29 @@ class AuthorisationResponse(BaseModel):
     csu: str | None
 
 
-def authorise(imk: bytes, request: AuthorisationRequest) -> AuthorisationResponse:
-    """Approve when the ARQC verifies, with a CVN 18 Method 2 ARPC; decline with ARC 3035 otherwise."""
-    if not verify_arqc(imk, request):
-        return AuthorisationResponse(
-            approved=False, arc=DECLINED_ARC, arpc=None, csu=None
+class AuthorisationService:
+    """Issuer decision for taps: the card must be one we issued and its ARQC must verify."""
+
+    def __init__(self, cards: CardService, imk: bytes) -> None:
+        """Keep the card registry and the issuer master key."""
+        self.cards = cards
+        self.imk = imk
+
+    def authorise(self, request: AuthorisationRequest) -> AuthorisationResponse:
+        """Approve with a CVN 18 Method 2 ARPC; decline unknown cards and bad ARQCs with ARC 3035."""
+        known = self.cards.is_issued(request.pan, request.psn)
+        if not known or not verify_arqc(self.imk, request):
+            return AuthorisationResponse(
+                approved=False, arc=DECLINED_ARC, arpc=None, csu=None
+            )
+        arpc = _card(self.imk, request).generate_arpc(
+            tag_9f26=bytes.fromhex(request.tags.tag_9f26),
+            tag_9f36=bytes.fromhex(request.tags.tag_9f36),
+            csu=bytes.fromhex(CSU),
         )
-    arpc = _card(imk, request).generate_arpc(
-        tag_9f26=bytes.fromhex(request.tags.tag_9f26),
-        tag_9f36=bytes.fromhex(request.tags.tag_9f36),
-        csu=bytes.fromhex(CSU),
-    )
-    return AuthorisationResponse(
-        approved=True, arc=APPROVED_ARC, arpc=arpc.hex().upper(), csu=CSU
-    )
+        return AuthorisationResponse(
+            approved=True, arc=APPROVED_ARC, arpc=arpc.hex().upper(), csu=CSU
+        )
 
 
 def verify_arqc(imk: bytes, request: AuthorisationRequest) -> bool:
