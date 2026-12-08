@@ -1,0 +1,27 @@
+# No-hardware loop: pay-server plus emvpt behind vpcd, run by run.sh. Test keys only.
+name: pay-loop
+services:
+  pay-server:
+    build: ../..
+    environment:
+      ENV: beta
+      PAY_IMK: 0123456789ABCDEFFEDCBA9876543210
+      PAY_OWNER_TOKEN: loop-owner-token
+      PAY_REGISTER_TOKEN: loop-register-token
+    # Reason: a fresh card registry every run, so the loop's card is always card #1
+    tmpfs: [/data]
+    ports: ["127.0.0.1:18000:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/')"]
+      interval: 1s
+      retries: 30
+  terminal:
+    # Reason: built by run.sh, compose before 2.17 can't pass emvpt's source as a second build context
+    image: pay-loop-terminal
+    environment:
+      PAY_REGISTER_TOKEN: loop-register-token
+      AUTHORISATION_URL: http://pay-server:8000/authorisations
+    ports: ["127.0.0.1:35963:35963"]
+    depends_on:
+      pay-server:
+        condition: service_healthy

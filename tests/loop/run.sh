@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# No-hardware loop: pay-server and emvpt (pcscd + vsmartcard-vpcd) in containers, pay-client's virtual card as the card.
+# Passes when a tap is approved online by pay-server and a replay of its authorisation request is declined.
+# Run: tests/loop/run.sh   (PAY_CLIENT_DIR and EMVPT_DIR default to the checkouts next to pay-server)
+set -euo pipefail
+
+LOOP_DIR=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$LOOP_DIR/../../.." && pwd)
+PAY_CLIENT_DIR=${PAY_CLIENT_DIR:-$ROOT/pay-client}
+EMVPT_DIR=${EMVPT_DIR:-$ROOT/emvpt}
+PAY_SERVER_URL=http://127.0.0.1:18000
+# Reason: test tokens, the same ones compose.yml gives the loop's pay-server
+OWNER_TOKEN=loop-owner-token
+REGISTER_TOKEN=loop-register-token
+DECLINED='{"approved":false,"arc":"3035","arpc":null,"csu":null}'
+
+work=$(mktemp -d)
+compose() { docker compose -f "$LOOP_DIR/compose.yml" "$@"; }
+cleanup() {
+    # Reason: the launcher runs in its own process group, killing the group takes gradle's forked JVM down too
+    if [ -n "${launcher:-}" ]; then kill -- "-$launcher" 2>/dev/null || true; fi
+    compose down -t 1 >/dev/null 2>&1 || true
+    rm -rf "$work"
+}
+trap cleanup EXIT
+fail() {
+    echo "FAIL: $*" >&2
+    exit 1
+}
+
+docker buildx build -q --load --build-context emvpt="$EMVPT_DIR" -t pay-loop-terminal "$LOOP_DIR" >/dev/null
+# Reason: down first so a leftover pay-server never carries cards over, the loop always starts from card #1
+compose down -t 1 >/dev/null 2>&1 || true
+compose up -d --build --wait
+
+curl -fsS -X POST -H "Authorization: Bearer $OWNER_TOKEN" "$PAY_SERVER_URL/cards" >"$work/card.json"
+echo "card: $(cat "$work/card.json")"
+
+setsid bash -c 'cd "$1" && exec ./gradlew -q :app:virtualCard --args="$2"' _ "$PAY_CLIENT_DIR" "$work/card.json" \
+    >"$work/launcher.log" 2>&1 &
+launcher=$!
+# Reason: the first gradle run compiles for a while, so wait for the launcher's own signal instead of a fixed sleep
+for _ in $(seq 240); do
+    grep -q "card connected" "$work/launcher.log" && break
+    kill -0 "$launcher" 2>/dev/null || fail "virtual card exited: $(cat "$work/launcher.log")"
+    sleep 0.5
+done
+grep -q "card connected" "$work/launcher.log" || fail "virtual card never connected: $(cat "$work/launcher.log")"
+
+tap=$(timeout 60 docker compose -f "$LOOP_DIR/compose.yml" exec -T terminal tap) || true
+echo "$tap"
+grep -q "Purchase approved by the online authorisation" <<<"$tap" || fail "tap was not approved"
+
+request=$(sed -n 's/.*Online authorisation request: //p' <<<"$tap")
+[ -n "$request" ] || fail "no authorisation request in the tap's log"
+replay=$(curl -fsS -X POST -H "Authorization: Bearer $REGISTER_TOKEN" -H "Content-Type: application/json" \
+    -d "$request" "$PAY_SERVER_URL/authorisations")
+echo "replay: $replay"
+[ "$replay" = "$DECLINED" ] || fail "replayed tap was not declined"
+
+echo "PASS: tap approved online, replay declined"
