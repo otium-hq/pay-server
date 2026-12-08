@@ -26,6 +26,7 @@ class Settings(BaseSettings):  # type: ignore[explicit-any]  # upstream: pydanti
     # Secrets, read from the environment (see template-secrets.env)
     pay_imk: SecretStr
     pay_owner_token: SecretStr
+    pay_register_token: SecretStr
 
 
 class AppModule:
@@ -55,7 +56,7 @@ class AppModule:
         card_controller = CardController(cards, self.settings.pay_owner_token)
         app.include_router(card_controller.router)
         authorisation_controller = AuthorisationController(
-            AuthorisationService(cards, imk)
+            AuthorisationService(cards, imk), self.settings.pay_register_token
         )
         app.include_router(authorisation_controller.router)
 

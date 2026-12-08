@@ -1,10 +1,16 @@
+from typing import Final
+
 from fastapi.testclient import TestClient
 
 from src.authorisation.test_authorisation_service import (
     CAPTURED_REQUEST,
     CONTACT_REQUEST,
 )
-from tests.conftest import TEST_OWNER_TOKEN
+from tests.conftest import TEST_OWNER_TOKEN, TEST_REGISTER_TOKEN
+
+REGISTER_HEADERS: Final[dict[str, str]] = {
+    "Authorization": f"Bearer {TEST_REGISTER_TOKEN}"
+}
 
 
 def test_post_authorisations_approves_issued_card(client: TestClient) -> None:
@@ -14,7 +20,9 @@ def test_post_authorisations_approves_issued_card(client: TestClient) -> None:
     expected = {"approved": True, "arc": "3030", "arpc": "FBF8F182", "csu": "00000000"}
 
     # Act
-    response = client.post("/authorisations", json=CONTACT_REQUEST)
+    response = client.post(
+        "/authorisations", json=CONTACT_REQUEST, headers=REGISTER_HEADERS
+    )
 
     # Assert
     assert response.json() == expected
@@ -26,7 +34,9 @@ def test_post_authorisations_declines_unissued_card(client: TestClient) -> None:
     expected = {"approved": False, "arc": "3035", "arpc": None, "csu": None}
 
     # Act
-    response = client.post("/authorisations", json=CONTACT_REQUEST)
+    response = client.post(
+        "/authorisations", json=CONTACT_REQUEST, headers=REGISTER_HEADERS
+    )
 
     # Assert
     assert response.json() == expected
@@ -39,8 +49,34 @@ def test_post_authorisations_approves_pay_client_tap(client: TestClient) -> None
     expected = (True, "3030")
 
     # Act
-    response = client.post("/authorisations", json=CAPTURED_REQUEST)
+    response = client.post(
+        "/authorisations", json=CAPTURED_REQUEST, headers=REGISTER_HEADERS
+    )
 
     # Assert
     actual = (response.json()["approved"], response.json()["arc"])
     assert actual == expected
+
+
+def test_post_authorisations_rejects_wrong_token(client: TestClient) -> None:
+    """Only the register may ask for a decision."""
+    # Arrange
+    headers = {"Authorization": "Bearer not-the-token"}
+
+    # Act
+    response = client.post("/authorisations", json=CONTACT_REQUEST, headers=headers)
+
+    # Assert
+    assert response.status_code == 401
+
+
+def test_post_authorisations_rejects_missing_token(client: TestClient) -> None:
+    """No Authorization header is unauthenticated too."""
+    # Arrange
+    headers: dict[str, str] = {}
+
+    # Act
+    response = client.post("/authorisations", json=CONTACT_REQUEST, headers=headers)
+
+    # Assert
+    assert response.status_code == 401
