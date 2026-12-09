@@ -20,7 +20,8 @@ services:
     # Reason: built by run.sh, compose before 2.17 can't pass emvpt's source as a second build context
     image: pay-loop-terminal
     environment:
-      PAY_REGISTER_TOKEN: loop-register-token
+      # emvpt reads the register token as its generic bearer token
+      AUTHORISATION_BEARER_TOKEN: loop-register-token
       AUTHORISATION_URL: http://pay-server:8000/authorisations
     ports: ["127.0.0.1:35963:35963"]
     depends_on:
