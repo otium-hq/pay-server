@@ -4,7 +4,8 @@ services:
   pay-server:
     build: ../..
     environment:
-      ENV: beta
+      # Reason: the loop config turns attestation off, the virtual card's software keys have no chain
+      ENV: loop
       PAY_IMK: 0123456789ABCDEFFEDCBA9876543210
       PAY_OWNER_TOKEN: loop-owner-token
       PAY_REGISTER_TOKEN: loop-register-token

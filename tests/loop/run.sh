@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# No-hardware loop: pay-server and emvpt (pcscd + vsmartcard-vpcd) in containers, pay-client's virtual card as the card.
-# Passes when a tap is approved online by pay-server and a replay of its authorisation request is declined.
+# No-hardware loop: pay-server and emvpt (pcscd + vsmartcard-vpcd) in containers, pay-client's otium-hmac virtual card as
+# the card. The card sets itself up through POST /cards and replenishes its single-use keys like the phone does.
+# Passes when a tap is approved online, a replay of its authorisation request is declined, and after the owner revokes
+# the card its next tap is declined as revoked (ARC 62).
 # Run: tests/loop/run.sh   (PAY_CLIENT_DIR and EMVPT_DIR default to the checkouts next to pay-server)
 set -euo pipefail
 
@@ -13,6 +15,7 @@ PAY_SERVER_URL=http://127.0.0.1:18000
 OWNER_TOKEN=loop-owner-token
 REGISTER_TOKEN=loop-register-token
 DECLINED='{"approved":false,"arc":"3035","arpc":null,"csu":null}'
+REVOKED_ARC='arc: "3632"'
 
 work=$(mktemp -d)
 compose() { docker compose -f "$LOOP_DIR/compose.yml" "$@"; }
@@ -27,16 +30,15 @@ fail() {
     echo "FAIL: $*" >&2
     exit 1
 }
+tap() { timeout 60 docker compose -f "$LOOP_DIR/compose.yml" exec -T terminal tap || true; }
 
 docker buildx build -q --load --build-context emvpt="$EMVPT_DIR" -t pay-loop-terminal "$LOOP_DIR" >/dev/null
 # Reason: down first so a leftover pay-server never carries cards over, the loop always starts from card #1
 compose down -t 1 >/dev/null 2>&1 || true
 compose up -d --build --wait
 
-curl -fsS -X POST -H "Authorization: Bearer $OWNER_TOKEN" "$PAY_SERVER_URL/cards" >"$work/card.json"
-echo "card: $(cat "$work/card.json")"
-
-setsid bash -c 'cd "$1" && exec ./gradlew -q :app:virtualCard --args="$2"' _ "$PAY_CLIENT_DIR" "$work/card.json" \
+setsid env PAY_OWNER_TOKEN="$OWNER_TOKEN" bash -c \
+    'cd "$1" && exec ./gradlew -q :app:virtualCard --args="otium-hmac $2"' _ "$PAY_CLIENT_DIR" "$PAY_SERVER_URL" \
     >"$work/launcher.log" 2>&1 &
 launcher=$!
 # Reason: the first gradle run compiles for a while, so wait for the launcher's own signal instead of a fixed sleep
@@ -46,16 +48,24 @@ for _ in $(seq 240); do
     sleep 0.5
 done
 grep -q "card connected" "$work/launcher.log" || fail "virtual card never connected: $(cat "$work/launcher.log")"
+pan=$(sed -n 's/^card \([0-9]\{16\}\)$/\1/p' "$work/launcher.log" | head -1)
+[ -n "$pan" ] || fail "the virtual card printed no PAN: $(cat "$work/launcher.log")"
+echo "card: $pan"
 
-tap=$(timeout 60 docker compose -f "$LOOP_DIR/compose.yml" exec -T terminal tap) || true
-echo "$tap"
-grep -q "Purchase approved by the online authorisation" <<<"$tap" || fail "tap was not approved"
+first=$(tap)
+echo "$first"
+grep -q "Purchase approved by the online authorisation" <<<"$first" || fail "tap was not approved"
 
-request=$(sed -n 's/.*Online authorisation request: //p' <<<"$tap")
+request=$(sed -n 's/.*Online authorisation request: //p' <<<"$first")
 [ -n "$request" ] || fail "no authorisation request in the tap's log"
 replay=$(curl -fsS -X POST -H "Authorization: Bearer $REGISTER_TOKEN" -H "Content-Type: application/json" \
     -d "$request" "$PAY_SERVER_URL/authorisations")
 echo "replay: $replay"
 [ "$replay" = "$DECLINED" ] || fail "replayed tap was not declined"
 
-echo "PASS: tap approved online, replay declined"
+curl -fsS -X POST -H "Authorization: Bearer $OWNER_TOKEN" "$PAY_SERVER_URL/cards/$pan/revoke"
+second=$(tap)
+echo "$second"
+grep -q "$REVOKED_ARC" <<<"$second" || fail "tap after revocation was not declined as revoked"
+
+echo "PASS: tap approved online, replay declined, revoked card declined"
