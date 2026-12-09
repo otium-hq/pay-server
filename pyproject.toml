@@ -4,6 +4,7 @@ version = "1.0.0-beta"
 requires-python = ">=3.13,<3.14"
 dependencies = [
     "classy-fastapi>=0.6.1",
+    "cryptography>=51.0.1",
     "fastapi>=0.116.1",
     "pydantic>=2.11.7",
     "pydantic-settings>=2.14.2",  # CVE-2026-58203
@@ -58,3 +59,7 @@ commit = "bash -c 'uv run poe checks && uv run poe cover && uv run poe review &&
 
 [tool.coverage.run]
 omit = ["*/test_*.py", "tests/*"]
+
+[tool.deptry.per_rule_ignores]
+# Reason: unit tests sit next to the code in src/ (project convention), and pytest is their dev dependency
+DEP004 = ["pytest"]

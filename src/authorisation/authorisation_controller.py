@@ -1,20 +1,21 @@
-import secrets
+from datetime import UTC, datetime
 from typing import Annotated
 
 from classy_fastapi import Routable, post
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import SecretStr
 
-from src.authorisation.authorisation_service import (
+from src.authorisation.authorisation_models import (
     AuthorisationRequest,
     AuthorisationResponse,
-    AuthorisationService,
 )
+from src.authorisation.authorisation_service import AuthorisationService
+from src.bearer import require_token
 
 
 class AuthorisationController(Routable):
-    """Tap checks from the register (contract: POST /authorisations)."""
+    """Tap checks from the register (contract 2: POST /authorisations)."""
 
     def __init__(
         self, authorisations: AuthorisationService, register_token: SecretStr
@@ -30,7 +31,8 @@ class AuthorisationController(Routable):
         status_code=status.HTTP_200_OK,
         response_model=AuthorisationResponse,
         summary="Check a tap",
-        description="Verifies the Visa CVN 18 ARQC (9F26) of an issued card and returns the decision. Register token only.",
+        description="Verifies the otium-hmac cryptogram (9F26) of the ATC's single-use key, then revocation, "
+        "currency and limits. Register token only.",
     )
     async def authorise(
         self,
@@ -38,7 +40,5 @@ class AuthorisationController(Routable):
         credentials: Annotated[HTTPAuthorizationCredentials, Depends(HTTPBearer())],
     ) -> AuthorisationResponse:
         """Approve or decline one tap when the bearer token is the register's."""
-        expected = self.register_token.get_secret_value()
-        if not secrets.compare_digest(credentials.credentials, expected):
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED)
-        return self.authorisations.authorise(request)
+        require_token(credentials, self.register_token)
+        return self.authorisations.authorise(request, datetime.now(UTC))

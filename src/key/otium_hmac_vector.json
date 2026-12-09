@@ -1,0 +1,57 @@
+{
+ "about": "otium-hmac reference vector (contracts 1b and 2). 9F26 = first 8 bytes of HMAC-SHA256(key, concatenated values in this order). The envelope's GCM half is deterministic for the given transport key and IV; RSA-OAEP(SHA-256, MGF1-SHA-1) of the transport key to the phone's wrap key is randomized.",
+ "hmac_key": "000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F",
+ "data_objects": [
+  [
+   "9F02",
+   "000000001000"
+  ],
+  [
+   "9F03",
+   "000000000000"
+  ],
+  [
+   "9F1A",
+   "0840"
+  ],
+  [
+   "95",
+   "0000000000"
+  ],
+  [
+   "5F2A",
+   "0840"
+  ],
+  [
+   "9A",
+   "261207"
+  ],
+  [
+   "9C",
+   "00"
+  ],
+  [
+   "9F37",
+   "12345678"
+  ],
+  [
+   "82",
+   "0000"
+  ],
+  [
+   "9F36",
+   "0001"
+  ],
+  [
+   "9F10",
+   "06011203A00000"
+  ]
+ ],
+ "expected_9F26": "8A92035B192A5FAD",
+ "auth_timeout_seconds": 60,
+ "key_description_der": "303A0201033035A1053103020102A20402020080A30402020100A5053103020104A80402020100BF831503020101BF837803020103BF83790302013C",
+ "transport_key": "202122232425262728292A2B2C2D2E2F303132333435363738393A3B3C3D3E3F",
+ "iv": "404142434445464748494A4B",
+ "encrypted_key": "C255BF825473C30C5A3B5A2389475F7D039F8F90E155B1C976E78E1B7CF7D11D",
+ "tag": "9646442AC6286AB245C161FE910D8F59"
+}

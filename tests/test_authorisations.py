@@ -1,70 +1,82 @@
-from typing import Final
-
 from fastapi.testclient import TestClient
 
-from src.authorisation.test_authorisation_service import (
-    CAPTURED_REQUEST,
-    CONTACT_REQUEST,
-)
-from tests.conftest import TEST_OWNER_TOKEN, TEST_REGISTER_TOKEN
-
-REGISTER_HEADERS: Final[dict[str, str]] = {
-    "Authorization": f"Bearer {TEST_REGISTER_TOKEN}"
-}
+from src.authorisation.test_authorisation_service import tap_request
+from tests.phone import OWNER, PhoneClient
 
 
-def test_post_authorisations_approves_issued_card(client: TestClient) -> None:
-    """A tap from a card issued via /cards gets the ARPC the simulator card accepted."""
+def test_tap_with_a_replenished_key_is_approved(client: TestClient) -> None:
+    """Card setup, signed replenish, then a tap with ATC 1's key: approved."""
     # Arrange
-    client.post("/cards", headers={"Authorization": f"Bearer {TEST_OWNER_TOKEN}"})
-    expected = {"approved": True, "arc": "3030", "arpc": "FBF8F182", "csu": "00000000"}
+    phone = PhoneClient(client)
+    phone.replenish()
 
     # Act
-    response = client.post(
-        "/authorisations", json=CONTACT_REQUEST, headers=REGISTER_HEADERS
-    )
-
-    # Assert
-    assert response.json() == expected
-
-
-def test_post_authorisations_declines_unissued_card(client: TestClient) -> None:
-    """The same tap is declined when the server never issued the card."""
-    # Arrange
-    expected = {"approved": False, "arc": "3035", "arpc": None, "csu": None}
-
-    # Act
-    response = client.post(
-        "/authorisations", json=CONTACT_REQUEST, headers=REGISTER_HEADERS
-    )
-
-    # Assert
-    assert response.json() == expected
-
-
-def test_post_authorisations_approves_pay_client_tap(client: TestClient) -> None:
-    """A qVSDC tap from a card personalised like pay-client does is approved; emvpt only uses the decision."""
-    # Arrange
-    client.post("/cards", headers={"Authorization": f"Bearer {TEST_OWNER_TOKEN}"})
-    expected = (True, "3030")
-
-    # Act
-    response = client.post(
-        "/authorisations", json=CAPTURED_REQUEST, headers=REGISTER_HEADERS
-    )
+    response = phone.tap(1)
 
     # Assert
     actual = (response.json()["approved"], response.json()["arc"])
-    assert actual == expected
+    assert actual == (True, "3030")
+
+
+def test_replayed_tap_is_declined(client: TestClient) -> None:
+    """The same ATC twice is 05."""
+    # Arrange
+    phone = PhoneClient(client)
+    phone.replenish()
+    phone.tap(1)
+
+    # Act
+    response = phone.tap(1)
+
+    # Assert
+    assert response.json() == {
+        "approved": False,
+        "arc": "3035",
+        "arpc": None,
+        "csu": None,
+    }
+
+
+def test_tap_after_revocation_is_declined(client: TestClient) -> None:
+    """Revoking takes effect on the next tap: 62."""
+    # Arrange
+    phone = PhoneClient(client)
+    phone.replenish()
+    client.post(f"/cards/{phone.pan}/revoke", headers=OWNER)
+
+    # Act
+    response = phone.tap(1)
+
+    # Assert
+    assert response.json()["arc"] == "3632"
+
+
+def test_tap_over_the_owners_per_tap_limit_is_declined(client: TestClient) -> None:
+    """The owner's limit set through the API applies: $10.00 over a $5.00 limit is 61."""
+    # Arrange
+    phone = PhoneClient(client)
+    phone.replenish()
+    client.put(f"/cards/{phone.pan}/limits", json={"per_tap_max": "500"}, headers=OWNER)
+
+    # Act
+    response = phone.tap(1)
+
+    # Assert
+    assert response.json()["arc"] == "3631"
 
 
 def test_post_authorisations_rejects_wrong_token(client: TestClient) -> None:
     """Only the register may ask for a decision."""
     # Arrange
+    phone = PhoneClient(client)
+    phone.replenish()
+    body = tap_request(phone.pan, 1, phone.keys[1]).model_dump(
+        mode="json", by_alias=True
+    )
     headers = {"Authorization": "Bearer not-the-token"}
 
     # Act
-    response = client.post("/authorisations", json=CONTACT_REQUEST, headers=headers)
+    response = client.post("/authorisations", json=body, headers=headers)
 
     # Assert
     assert response.status_code == 401
@@ -76,7 +88,7 @@ def test_post_authorisations_rejects_missing_token(client: TestClient) -> None:
     headers: dict[str, str] = {}
 
     # Act
-    response = client.post("/authorisations", json=CONTACT_REQUEST, headers=headers)
+    response = client.post("/authorisations", json={}, headers=headers)
 
     # Assert
     assert response.status_code == 401

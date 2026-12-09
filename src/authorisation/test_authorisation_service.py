@@ -1,178 +1,193 @@
-import sqlite3
-from datetime import date
-from typing import Final
+from datetime import timedelta
 
-from src.authorisation.authorisation_service import (
+from pyemv import kd
+from pyemv.cvn import VisaCVN18
+
+from src.authorisation.authorisation_models import (
+    Arc,
     AuthorisationRequest,
     AuthorisationResponse,
-    AuthorisationService,
-    verify_arqc,
+    EmvTags,
 )
-from src.card.card_service import CardService
-
-# Test IMK, never a real key
-TEST_IMK: Final[bytes] = bytes.fromhex("0123456789ABCDEFFEDCBA9876543210")
-
-# Reason: qVSDC GPO of the emv-card-simulator card personalised exactly like pay-client does it (Visa AID,
-# online-only, CVN 18) from POST /cards card #1 of TEST_IMK, see tests/fixtures/CaptureArqc.java
-CAPTURED_REQUEST: Final[dict[str, object]] = {
-    "pan": "4761739001010010",
-    "psn": "01",
-    "tags": {
-        "9F02": "000000001000",
-        "9F03": "000000000000",
-        "9F1A": "0840",
-        "95": "0000000000",
-        "5F2A": "0840",
-        "9A": "261207",
-        "9C": "00",
-        "9F37": "12345678",
-        "82": "0000",
-        "9F36": "00F1",
-        "9F10": "06011203A01000",
-        "9F26": "6A1A59D613608C27",
-    },
-}
+from src.authorisation.authorisation_service import CSU, AuthorisationService
+from src.key.key_service import KEY_LIFETIME
+from src.key.otium_hmac import cryptogram, derive_atc_key
+from src.key.test_key_service import NOW, TEST_IMK, Issuer
 
 
-def test_verify_arqc_accepts_simulator_cryptogram() -> None:
-    """A cryptogram from the simulator card verifies under the IMK that derived its MK_AC."""
+class Shop:
+    """An issued card with keys on the phone, and the register's tap checks against pay-server."""
+
+    def __init__(self) -> None:
+        self.issuer = Issuer()
+        self.issuer.keys.replenish(self.issuer.card(), NOW)
+        self.authorisations = AuthorisationService(
+            self.issuer.cards, self.issuer.keys, TEST_IMK
+        )
+        self.pan = self.issuer.pan
+
+    def tap(
+        self, atc: int, amount: int = 1000, currency: str = "0840"
+    ) -> AuthorisationRequest:
+        """The tap check for a purchase made with the key of this ATC, as the phone computes 9F26."""
+        mk_ac = kd.derive_icc_mk_a(TEST_IMK, self.pan, "01")
+        return tap_request(
+            self.pan, atc, derive_atc_key(mk_ac, self.pan, "01", atc), amount, currency
+        )
+
+    def arc(self, request: AuthorisationRequest, after: timedelta = timedelta()) -> Arc:
+        """The decision's ARC for a tap check made some time after the keys were issued."""
+        return self.authorisations.authorise(request, NOW + after).arc
+
+
+def tap_request(
+    pan: str, atc: int, key: bytes, amount: int = 1000, currency: str = "0840"
+) -> AuthorisationRequest:
+    """The register's tap check for a purchase signed with `key`, the phone's key for this ATC."""
+    tags = EmvTags.model_validate(
+        {
+            "9F02": f"{amount:012d}",
+            "9F03": "000000000000",
+            "9F1A": "0840",
+            "95": "0000000000",
+            "5F2A": currency,
+            "9A": "261209",
+            "9C": "00",
+            "9F37": "12345678",
+            "82": "0000",
+            "9F36": f"{atc:04X}",
+            "9F10": "06011203A00000",
+            "9F26": "0000000000000000",
+        }
+    )
+    tags.tag_9f26 = cryptogram(key, tags).hex().upper()
+    return AuthorisationRequest(pan=pan, psn="01", tags=tags)
+
+
+def test_approves_a_tap_with_its_atcs_key() -> None:
+    """A tap signed with the ATC's key is approved with a CVN 18 Method 2 ARPC."""
     # Arrange
-    request = AuthorisationRequest.model_validate(CAPTURED_REQUEST)
-
-    # Act
-    verified = verify_arqc(TEST_IMK, request)
-
-    # Assert
-    assert verified is True
-
-
-def _service_with_fixture_card() -> AuthorisationService:
-    """Authorisation service whose registry holds the fixture card, the first card issued (4761739001010010/01)."""
-    cards = CardService(sqlite3.connect(":memory:"), TEST_IMK)
-    cards.issue(date(2026, 12, 7))
-    return AuthorisationService(cards, TEST_IMK)
-
-
-# Reason: contact flow GENERATE AC of the same card, see tests/fixtures/ContactArpc.java. The card
-# accepted ARPC FBF8F182 with CSU 00000000 in EXTERNAL AUTHENTICATE (9000), so it's checked on the card, not just by pyemv.
-CONTACT_REQUEST: Final[dict[str, object]] = {
-    "pan": "4761739001010010",
-    "psn": "01",
-    "tags": {
-        "9F02": "000000001000",
-        "9F03": "000000000000",
-        "9F1A": "0840",
-        "95": "0000000000",
-        "5F2A": "0840",
-        "9A": "261207",
-        "9C": "00",
-        "9F37": "12345678",
-        "82": "3C00",
-        "9F36": "00F1",
-        "9F10": "06011203A4A002",
-        "9F26": "D01C6A8AB4621B46",
-    },
-}
-
-
-def test_authorise_approves_with_arpc_the_card_accepts() -> None:
-    """A valid ARQC is approved with ARC 3030 and the Method 2 ARPC over CSU 00000000."""
-    # Arrange
-    request = AuthorisationRequest.model_validate(CONTACT_REQUEST)
+    shop = Shop()
+    request = shop.tap(1)
+    arpc = VisaCVN18(TEST_IMK, TEST_IMK, TEST_IMK, shop.pan, "01").generate_arpc(
+        tag_9f26=bytes.fromhex(request.tags.tag_9f26),
+        tag_9f36=bytes.fromhex("0001"),
+        csu=bytes.fromhex(CSU),
+    )
     expected = AuthorisationResponse(
-        approved=True, arc="3030", arpc="FBF8F182", csu="00000000"
+        approved=True, arc=Arc.APPROVED, arpc=arpc.hex().upper(), csu=CSU
     )
 
     # Act
-    actual = _service_with_fixture_card().authorise(request)
+    actual = shop.authorisations.authorise(request, NOW)
 
     # Assert
     assert actual == expected
 
 
-def test_authorise_declines_tampered_cryptogram() -> None:
-    """An ARQC that doesn't verify is declined with ARC 3035 and no ARPC/CSU."""
+def test_declines_an_unknown_card() -> None:
+    """A card pay-server didn't issue is declined 05 without an ARPC."""
     # Arrange
-    request = AuthorisationRequest.model_validate(CONTACT_REQUEST)
-    request.tags.tag_9f26 = "D01C6A8AB4621B47"
-    expected = AuthorisationResponse(approved=False, arc="3035", arpc=None, csu=None)
-
-    # Act
-    actual = _service_with_fixture_card().authorise(request)
-
-    # Assert
-    assert actual == expected
-
-
-def test_authorise_declines_unknown_card() -> None:
-    """A valid ARQC from a card this server never issued is still declined."""
-    # Arrange
-    service = AuthorisationService(
-        CardService(sqlite3.connect(":memory:"), TEST_IMK), TEST_IMK
+    shop = Shop()
+    request = shop.tap(1).model_copy(update={"pan": "4761739001010028"})
+    expected = AuthorisationResponse(
+        approved=False, arc=Arc.DECLINED, arpc=None, csu=None
     )
-    request = AuthorisationRequest.model_validate(CONTACT_REQUEST)
-    expected = AuthorisationResponse(approved=False, arc="3035", arpc=None, csu=None)
 
     # Act
-    actual = service.authorise(request)
+    actual = shop.authorisations.authorise(request, NOW)
 
     # Assert
     assert actual == expected
 
 
-# Reason: second tap of the CaptureArqc card, its ATC (9F36) is one higher than CAPTURED_REQUEST's
-SECOND_TAP_REQUEST: Final[dict[str, object]] = {
-    "pan": "4761739001010010",
-    "psn": "01",
-    "tags": {
-        **CAPTURED_REQUEST["tags"],  # type: ignore[dict-item]
-        "9F36": "00F2",
-        "9F26": "90BF758722D76C3A",
-    },
-}
-
-
-def test_authorise_declines_replayed_tap() -> None:
-    """The same ATC twice is a replay: the second one is declined."""
+def test_declines_an_atc_without_a_key() -> None:
+    """ATC 6 has no key yet, so the tap is 54."""
     # Arrange
-    service = _service_with_fixture_card()
-    request = AuthorisationRequest.model_validate(CAPTURED_REQUEST)
-    service.authorise(request)
-    expected = AuthorisationResponse(approved=False, arc="3035", arpc=None, csu=None)
+    shop = Shop()
 
     # Act
-    actual = service.authorise(request)
+    actual = shop.arc(shop.tap(6))
 
     # Assert
-    assert actual == expected
+    assert actual == Arc.KEY_EXPIRED
 
 
-def test_authorise_approves_higher_atc() -> None:
-    """The card's next tap, with a higher ATC, is approved after the first."""
+def test_declines_an_expired_key() -> None:
+    """A key is good for 24 h."""
     # Arrange
-    service = _service_with_fixture_card()
-    service.authorise(AuthorisationRequest.model_validate(CAPTURED_REQUEST))
-    request = AuthorisationRequest.model_validate(SECOND_TAP_REQUEST)
+    shop = Shop()
 
     # Act
-    actual = service.authorise(request).approved
+    actual = shop.arc(shop.tap(1), after=KEY_LIFETIME)
 
     # Assert
-    assert actual is True
+    assert actual == Arc.KEY_EXPIRED
 
 
-def test_authorise_ignores_atc_of_declined_tap() -> None:
-    """A forged tap with a high ATC is declined and doesn't lock out the card's real taps."""
+def test_declines_a_replayed_tap() -> None:
+    """The same ATC twice is a replay, 05."""
     # Arrange
-    service = _service_with_fixture_card()
-    forged = AuthorisationRequest.model_validate(CAPTURED_REQUEST)
-    forged.tags.tag_9f36 = "FFFF"
-    service.authorise(forged)
-    request = AuthorisationRequest.model_validate(CAPTURED_REQUEST)
+    shop = Shop()
+    request = shop.tap(1)
+    shop.arc(request)
 
     # Act
-    actual = service.authorise(request).approved
+    actual = shop.arc(request)
 
     # Assert
-    assert actual is True
+    assert actual == Arc.DECLINED
+
+
+def test_declines_a_wrong_cryptogram_without_spending_the_key() -> None:
+    """A tampered amount fails the cryptogram, 05, and the genuine tap with that ATC still goes through."""
+    # Arrange
+    shop = Shop()
+    genuine = shop.tap(1)
+    tampered = genuine.model_copy(deep=True)
+    tampered.tags.tag_9f02 = "000000099999"
+
+    # Act
+    actual = (shop.arc(tampered), shop.arc(genuine))
+
+    # Assert
+    assert actual == (Arc.DECLINED, Arc.APPROVED)
+
+
+def test_declines_a_revoked_card() -> None:
+    """Revocation takes effect on the next tap, 62."""
+    # Arrange
+    shop = Shop()
+    shop.issuer.cards.revoke(shop.pan)
+
+    # Act
+    actual = shop.arc(shop.tap(1))
+
+    # Assert
+    assert actual == Arc.RESTRICTED_CARD
+
+
+def test_declines_another_currency() -> None:
+    """The card is USD (0840); a euro tap is 57."""
+    # Arrange
+    shop = Shop()
+
+    # Act
+    actual = shop.arc(shop.tap(1, currency="0978"))
+
+    # Assert
+    assert actual == Arc.NOT_PERMITTED
+
+
+def test_declined_genuine_tap_spends_its_key() -> None:
+    """A genuine tap declined for another reason still used its key, so replaying it is 05."""
+    # Arrange
+    shop = Shop()
+    request = shop.tap(1, currency="0978")
+    shop.arc(request)
+
+    # Act
+    actual = shop.arc(request)
+
+    # Assert
+    assert actual == Arc.DECLINED

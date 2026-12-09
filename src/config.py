@@ -26,11 +26,14 @@ class Config(BaseModel):  # noqa: D101
     e2e: bool
     reload: bool
     db_path: Path
+    # Reason: off only for the loop, whose software keys have no attestation chain
+    require_attestation: bool
 
 
 class _ConfigMap(BaseModel):
     local: Config
     beta: Config
+    loop: Config
 
 
 def load_config() -> Config:
@@ -58,6 +61,8 @@ def load_config() -> Config:
         match environment:
             case "beta":
                 return config_map.beta
+            case "loop":
+                return config_map.loop
             case _:
                 return config_map.local
 

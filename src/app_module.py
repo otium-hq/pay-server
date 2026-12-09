@@ -5,9 +5,12 @@ from pydantic import SecretStr
 
 from src.app_controller import AppController
 from src.authorisation.authorisation_controller import AuthorisationController
+from src.attestation.attestation_service import google_attestation_roots
 from src.authorisation.authorisation_service import AuthorisationService
 from src.card.card_controller import CardController
 from src.card.card_service import CardService
+from src.key.key_controller import KeyController
+from src.key.key_service import KeyService
 from src.config import load_config, LogLevel
 from pydantic_settings import BaseSettings
 from ipaddress import IPv4Address
@@ -23,6 +26,7 @@ class Settings(BaseSettings):  # type: ignore[explicit-any]  # upstream: pydanti
     e2e: bool
     reload: bool
     db_path: Path
+    require_attestation: bool
     # Secrets, read from the environment (see template-secrets.env)
     pay_imk: SecretStr
     pay_owner_token: SecretStr
@@ -42,6 +46,7 @@ class AppModule:
             e2e=config.e2e,
             reload=config.reload,
             db_path=config.db_path,
+            require_attestation=config.require_attestation,
         )
 
     def import_module(self, app: FastAPI) -> None:
@@ -52,11 +57,17 @@ class AppModule:
         # the controllers are async, so the connection is still only used by one thread at a time
         db = sqlite3.connect(self.settings.db_path, check_same_thread=False)
         imk = bytes.fromhex(self.settings.pay_imk.get_secret_value())
-        cards = CardService(db, imk)
+        trusted_roots = (
+            google_attestation_roots() if self.settings.require_attestation else None
+        )
+        cards = CardService(db, trusted_roots)
+        keys = KeyService(db, imk)
         card_controller = CardController(cards, self.settings.pay_owner_token)
         app.include_router(card_controller.router)
+        key_controller = KeyController(cards, keys)
+        app.include_router(key_controller.router)
         authorisation_controller = AuthorisationController(
-            AuthorisationService(cards, imk), self.settings.pay_register_token
+            AuthorisationService(cards, keys, imk), self.settings.pay_register_token
         )
         app.include_router(authorisation_controller.router)
 

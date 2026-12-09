@@ -5,6 +5,7 @@ local:
   e2e: false
   reload: true
   db_path: 'pay-server.db'
+  require_attestation: true
 beta:
   log_level: INFO
   host: '0.0.0.0'
@@ -12,3 +13,13 @@ beta:
   e2e: true
   reload: false
   db_path: '/data/pay-server.db'
+  require_attestation: true
+loop:
+  log_level: INFO
+  host: '0.0.0.0'
+  port: 8000
+  e2e: true
+  reload: false
+  db_path: '/data/pay-server.db'
+  # The no-hardware loop's virtual card uses software keys, which have no attestation chain
+  require_attestation: false
