@@ -11,6 +11,7 @@ from src.card.card_controller import CardController
 from src.card.card_service import CardService
 from src.key.key_controller import KeyController
 from src.key.key_service import KeyService
+from src.schema import require_schema
 from src.config import load_config, LogLevel
 from pydantic_settings import BaseSettings
 from ipaddress import IPv4Address
@@ -31,6 +32,13 @@ class Settings(BaseSettings):  # type: ignore[explicit-any]  # upstream: pydanti
     pay_imk: SecretStr
     pay_owner_token: SecretStr
     pay_register_token: SecretStr
+
+
+def _fresh_schema(imk: bytes) -> sqlite3.Connection:
+    """Empty in-memory database with the tables this build's services create."""
+    fresh = sqlite3.connect(":memory:")
+    AuthorisationService(CardService(fresh, None), KeyService(fresh, imk), imk)
+    return fresh
 
 
 class AppModule:
@@ -62,12 +70,14 @@ class AppModule:
         )
         cards = CardService(db, trusted_roots)
         keys = KeyService(db, imk)
+        authorisations = AuthorisationService(cards, keys, imk)
+        require_schema(db, _fresh_schema(imk), str(self.settings.db_path))
         card_controller = CardController(cards, self.settings.pay_owner_token)
         app.include_router(card_controller.router)
         key_controller = KeyController(cards, keys)
         app.include_router(key_controller.router)
         authorisation_controller = AuthorisationController(
-            AuthorisationService(cards, keys, imk), self.settings.pay_register_token
+            authorisations, self.settings.pay_register_token
         )
         app.include_router(authorisation_controller.router)
 
