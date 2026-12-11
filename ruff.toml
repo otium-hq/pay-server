@@ -55,3 +55,7 @@ ignore = [
 [lint.pylint]
 max-args = 5
 max-statements = 30
+
+[lint.per-file-ignores]
+# PastaLean's capitalised contract vocabulary; CPython ignores the expressions it proves
+"src/contracts.py" = ["N802", "ARG001"]

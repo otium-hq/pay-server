@@ -10,6 +10,7 @@ from src.authorisation.authorisation_models import (
     AuthorisationRequest,
     AuthorisationResponse,
 )
+from src.authorisation.tap_policy import policy_decline_code
 from src.card.card_service import CardRecord, CardService
 from src.key.key_service import KeyService
 from src.key.otium_hmac import cryptogram, derive_atc_key
@@ -19,6 +20,13 @@ CSU: Final[str] = "00000000"
 CARD_CURRENCY: Final[str] = "0840"  # USD, ISO 4217
 DAILY_WINDOW: Final[timedelta] = timedelta(hours=24)
 HOURLY_WINDOW: Final[timedelta] = timedelta(hours=1)
+# ISO 8583 codes policy_decline_code returns, 0 (pass) has no ARC
+POLICY_ARCS: Final[dict[int, Arc]] = {
+    62: Arc.RESTRICTED_CARD,
+    57: Arc.NOT_PERMITTED,
+    61: Arc.OVER_AMOUNT_LIMIT,
+    65: Arc.OVER_FREQUENCY_LIMIT,
+}
 
 
 class AuthorisationService:
@@ -96,19 +104,19 @@ class AuthorisationService:
     ) -> Arc | None:
         """The ARC of the first issuer rule a genuine tap breaks, None when it passes them all."""
         limits = card.limits
-        if card.revoked:
-            return Arc.RESTRICTED_CARD
-        if request.tags.tag_5f2a != CARD_CURRENCY:
-            return Arc.NOT_PERMITTED
-        if limits.per_tap_max is not None and amount > limits.per_tap_max:
-            return Arc.OVER_AMOUNT_LIMIT
         day_total, _ = self._approved_since(card.pan, now - DAILY_WINDOW)
-        if limits.daily_max is not None and day_total + amount > limits.daily_max:
-            return Arc.OVER_AMOUNT_LIMIT
         _, hour_taps = self._approved_since(card.pan, now - HOURLY_WINDOW)
-        if limits.taps_per_hour is not None and hour_taps >= limits.taps_per_hour:
-            return Arc.OVER_FREQUENCY_LIMIT
-        return None
+        code = policy_decline_code(
+            card.revoked,
+            request.tags.tag_5f2a == CARD_CURRENCY,
+            amount,
+            limits.per_tap_max,
+            limits.daily_max,
+            day_total,
+            limits.taps_per_hour,
+            hour_taps,
+        )
+        return POLICY_ARCS.get(code)
 
     def _approved_since(self, pan: str, since: datetime) -> tuple[int, int]:
         """Total amount and number of the card's approvals after `since`."""
