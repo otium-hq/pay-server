@@ -63,6 +63,12 @@ class AppModule:
         app.include_router(app_controller.router)
         # Reason: check_same_thread off because the app's loop thread isn't the one that built it;
         # the controllers are async, so the connection is still only used by one thread at a time
+        # Reason: sqlite's "unable to open database file" doesn't say which; in the image it means no /data mount
+        data_dir = Path(self.settings.db_path).parent
+        if not data_dir.is_dir():
+            raise FileNotFoundError(
+                f"{data_dir} doesn't exist: mount a volume there for the database"
+            )
         db = sqlite3.connect(self.settings.db_path, check_same_thread=False)
         imk = bytes.fromhex(self.settings.pay_imk.get_secret_value())
         trusted_roots = (

@@ -61,3 +61,15 @@ def test_app_starts_again_on_its_own_database(
 
     # Assert
     assert response.text == expected_text
+
+
+def test_app_names_a_missing_data_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without a mounted data directory the app stops with an error naming it, not sqlite's bare one."""
+    # Arrange
+    app_module = _app_module(tmp_path / "data" / "pay-server.db", monkeypatch)
+
+    # Act / Assert
+    with pytest.raises(FileNotFoundError, match=r"data"):
+        app_module.create_app()
