@@ -1,0 +1,5 @@
+#!/bin/sh
+# One contactless purchase through the vpcd reader, waits for the card to connect.
+# Reason: --interactive is what waits for a card, and its amount prompt is fed here
+printf '10.00\n' | terminalsimulator --interactive --interface contactless \
+    -s config/settings_pay_server.yaml --authorisation-url "$AUTHORISATION_URL"

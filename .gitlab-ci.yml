@@ -1,0 +1,60 @@
+stages:
+  - check
+  - verify
+  - publish 
+  - mirror
+
+checks:
+  stage: check
+  script:
+    - uv run poe checks
+    - uv run pytest --junitxml=junit.xml
+    - uv run poe cover
+    - uv run coverage xml
+  coverage: '/(?i)total.*? (100(?:\.0+)?\%|[1-9]?\d(?:\.\d+)?\%)$/'
+  artifacts:
+    when: always
+    reports:
+      junit: junit.xml
+      coverage_report:
+        coverage_format: cobertura
+        path: coverage.xml
+verify:
+  stage: verify
+  needs: [checks]
+  # Reason: the first run on a runner builds the pinned PastaLean image (Mathlib, ~15 GB) into the
+  # runner host's own image cache; later runs reuse it and only prove
+  timeout: 2h
+  script:
+    - uv run poe verify
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+build:
+  stage: publish
+  needs: [checks]
+  script:
+    # GitLab's per-job registry credentials, so no secret to manage
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    - docker build -t "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA" .
+    - docker push "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA"
+    # The tower pulls by digest
+    - docker inspect --format '{{index .RepoDigests 0}}' "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA"
+  after_script:
+    # Shared shell runner: don't leave registry credentials behind
+    - docker logout "$CI_REGISTRY"
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+mirror:
+  stage: mirror
+  needs: [checks]
+  variables:
+    GIT_STRATEGY: clone
+    GIT_DEPTH: 0
+  script:
+    # main and tags only, without --force: if GitHub ever diverges this fails instead of overwriting it
+    - git push git@github.com:otium-hq/pay-server.git "HEAD:refs/heads/$CI_DEFAULT_BRANCH"
+    - git push git@github.com:otium-hq/pay-server.git --tags
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
