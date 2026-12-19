@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 from fastapi.testclient import TestClient
 
 from tests.phone import OWNER, PhoneClient
+from tests.app_client import client
 
 
 def test_replenish_gives_a_new_card_five_keys(client: TestClient) -> None:

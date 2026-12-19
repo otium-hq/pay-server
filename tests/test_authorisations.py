@@ -2,6 +2,7 @@ from fastapi.testclient import TestClient
 
 from src.authorisation.test_authorisation_service import tap_request
 from tests.phone import OWNER, PhoneClient
+from tests.app_client import client
 
 
 def test_tap_with_a_replenished_key_is_approved(client: TestClient) -> None:

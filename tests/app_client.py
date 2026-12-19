@@ -1,3 +1,5 @@
+"""Explicit app-client fixtures: test files import what they use."""
+
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Final

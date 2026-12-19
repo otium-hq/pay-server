@@ -2,6 +2,7 @@ from fastapi.testclient import TestClient
 
 from src.card.test_card_service import Phone
 from tests.phone import OWNER, PhoneClient
+from tests.app_client import client, attesting_client
 
 
 def test_post_cards_issues_a_card_without_key_material(client: TestClient) -> None:

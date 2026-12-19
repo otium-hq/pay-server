@@ -57,3 +57,6 @@ max-args = 5
 max-statements = 30
 
 [lint.per-file-ignores]
+# Reason: fixtures are imported explicitly instead of conftest magic; pytest injects them by
+# argument name, which pyflakes reads as an unused import (F401) shadowed by the argument (F811)
+"tests/test_*.py" = ["F401", "F811"]

@@ -10,7 +10,7 @@ from httpx import Response
 from src.authorisation.test_authorisation_service import tap_request
 from src.card.test_card_service import Phone
 from src.key.test_key_service import unwrap
-from tests.conftest import TEST_OWNER_TOKEN, TEST_REGISTER_TOKEN
+from tests.app_client import TEST_OWNER_TOKEN, TEST_REGISTER_TOKEN
 
 OWNER: dict[str, str] = {"Authorization": f"Bearer {TEST_OWNER_TOKEN}"}
 REGISTER: dict[str, str] = {"Authorization": f"Bearer {TEST_REGISTER_TOKEN}"}

@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from src.app_module import AppModule
 from src.schema import SchemaMismatchError
-from tests.conftest import TEST_IMK, TEST_OWNER_TOKEN, TEST_REGISTER_TOKEN
+from tests.app_client import TEST_IMK, TEST_OWNER_TOKEN, TEST_REGISTER_TOKEN, client
 
 
 def test_healthcheck_endpoint(client: TestClient) -> None:
