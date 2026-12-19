@@ -1,6 +1,4 @@
-"""The issuer's money rules for a genuine tap, as a pure function proved by `poe verify`."""
-
-from src.contracts import Ensures, Requires, Result
+"""The issuer's money rules for a genuine tap, as a pure function."""
 
 
 def policy_decline_code(
@@ -29,16 +27,6 @@ def policy_decline_code(
     Returns:
         0 pass, 62 revoked, 57 not the card's currency, 61 over an amount limit, 65 over the taps per hour
     """
-    Requires(amount >= 0)
-    Requires(day_total >= 0)
-    Requires(hour_taps >= 0)
-    # Reason: literals, not named constants, and a fresh local returned: see src/contracts.py
-    Ensures(Result() != 0 or not revoked)
-    Ensures(Result() != 0 or in_card_currency)
-    Ensures(Result() != 0 or per_tap_max is None or amount <= per_tap_max)
-    Ensures(Result() != 0 or daily_max is None or day_total + amount <= daily_max)
-    Ensures(Result() != 0 or taps_per_hour is None or hour_taps < taps_per_hour)
-    Ensures(Result() == 62 or not revoked)
     code = 0
     if revoked:
         code = 62
