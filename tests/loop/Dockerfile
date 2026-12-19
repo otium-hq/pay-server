@@ -7,7 +7,7 @@ COPY --from=emvpt emvpt /src/emvpt
 COPY --from=emvpt terminalsimulator /src/terminalsimulator
 WORKDIR /src/terminalsimulator
 # Reason: no --locked, emvpt keeps Cargo.lock out of git and its build context
-RUN cargo build --release
+RUN cargo build --release --features online-authorisation
 
 FROM debian:trixie-slim
 RUN apt-get update \

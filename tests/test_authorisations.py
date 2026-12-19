@@ -1,7 +1,7 @@
 from fastapi.testclient import TestClient
 
 from src.authorisation.test_authorisation_service import tap_request
-from tests.phone import OWNER, PhoneClient
+from tests.phone import OWNER, REGISTER, PhoneClient
 from tests.app_client import client
 
 
@@ -15,8 +15,7 @@ def test_tap_with_a_replenished_key_is_approved(client: TestClient) -> None:
     response = phone.tap(1)
 
     # Assert
-    actual = (response.json()["approved"], response.json()["arc"])
-    assert actual == (True, "3030")
+    assert response.json()["arc"] == "3030"
 
 
 def test_replayed_tap_is_declined(client: TestClient) -> None:
@@ -30,12 +29,7 @@ def test_replayed_tap_is_declined(client: TestClient) -> None:
     response = phone.tap(1)
 
     # Assert
-    assert response.json() == {
-        "approved": False,
-        "arc": "3035",
-        "arpc": None,
-        "csu": None,
-    }
+    assert response.json() == {"arc": "3035", "issuer_authentication_data": None}
 
 
 def test_tap_after_revocation_is_declined(client: TestClient) -> None:
@@ -64,6 +58,23 @@ def test_tap_over_the_owners_per_tap_limit_is_declined(client: TestClient) -> No
 
     # Assert
     assert response.json()["arc"] == "3631"
+
+
+def test_tap_missing_a_cryptogram_input_is_refused(client: TestClient) -> None:
+    """A DOL that doesn't carry every value 9F26 covers can't be checked: 422, not a decline."""
+    # Arrange
+    phone = PhoneClient(client)
+    phone.replenish()
+    body = tap_request(phone.pan, 1, phone.keys[1]).model_dump(
+        mode="json", by_alias=True
+    )
+    body["dol"] = {"tag": "8C", "value": "9F0206", "data": "000000001000"}
+
+    # Act
+    response = client.post("/authorisations", json=body, headers=REGISTER)
+
+    # Assert
+    assert response.status_code == 422
 
 
 def test_post_authorisations_rejects_wrong_token(client: TestClient) -> None:

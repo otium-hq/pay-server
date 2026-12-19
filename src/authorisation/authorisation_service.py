@@ -9,13 +9,14 @@ from src.authorisation.authorisation_models import (
     Arc,
     AuthorisationRequest,
     AuthorisationResponse,
+    EmvTags,
 )
 from src.authorisation.tap_policy import policy_decline_code
 from src.card.card_service import CardRecord, CardService
 from src.key.key_service import KeyService
 from src.key.otium_hmac import cryptogram, derive_atc_key
 
-# Reason: the CSU has no card-status updates to carry yet, so it's all zeros (contract 2)
+# Reason: the CSU has no card-status updates to carry yet, so it's all zeros
 CSU: Final[str] = "00000000"
 CARD_CURRENCY: Final[str] = "0840"  # USD, ISO 4217
 DAILY_WINDOW: Final[timedelta] = timedelta(hours=24)
@@ -55,12 +56,13 @@ class AuthorisationService:
             now: the server's time, for key expiry and the rolling limits
 
         Returns:
-            Approval with a CVN 18 Method 2 ARPC, or a decline without one
+            Approval with 91 (CVN 18 Method 2 ARPC then CSU), or a decline without 91
         """
         card = self.cards.card(request.pan)
         if card is None or card.psn != request.psn:
             return _decline(Arc.DECLINED)
-        atc = int(request.tags.tag_9f36, 16)
+        tags = request.tags()
+        atc = int(tags.tag_9f36, 16)
         not_after = self.keys.key_not_after(card.pan, atc)
         if not_after is None or now >= not_after:
             return _decline(Arc.KEY_EXPIRED)
@@ -68,15 +70,13 @@ class AuthorisationService:
             return _decline(Arc.DECLINED)
         mk_ac = kd.derive_icc_mk_a(self.imk, card.pan, card.psn)
         key = derive_atc_key(mk_ac, card.pan, card.psn, atc)
-        if not hmac.compare_digest(
-            cryptogram(key, request.tags), bytes.fromhex(request.tags.tag_9f26)
-        ):
+        if not hmac.compare_digest(cryptogram(key, tags), bytes.fromhex(tags.tag_9f26)):
             return _decline(Arc.DECLINED)
         # Reason: the TEE allows one use per key, so a genuine tap spends it whatever the decision;
         # a failed cryptogram doesn't, or a forged tap could burn the phone's keys
         self.cards.record_spent_atc(card.pan, atc)
-        amount = int(request.tags.tag_9f02)
-        arc = self._policy_decline(card, request, amount, now)
+        amount = int(tags.tag_9f02)
+        arc = self._policy_decline(card, tags, amount, now)
         if arc is not None:
             return _decline(arc)
         with self.db:
@@ -87,18 +87,18 @@ class AuthorisationService:
         arpc = VisaCVN18(
             self.imk, self.imk, self.imk, card.pan, card.psn
         ).generate_arpc(
-            tag_9f26=bytes.fromhex(request.tags.tag_9f26),
-            tag_9f36=bytes.fromhex(request.tags.tag_9f36),
+            tag_9f26=bytes.fromhex(tags.tag_9f26),
+            tag_9f36=bytes.fromhex(tags.tag_9f36),
             csu=bytes.fromhex(CSU),
         )
         return AuthorisationResponse(
-            approved=True, arc=Arc.APPROVED, arpc=arpc.hex().upper(), csu=CSU
+            arc=Arc.APPROVED, issuer_authentication_data=arpc.hex().upper() + CSU
         )
 
     def _policy_decline(
         self,
         card: CardRecord,
-        request: AuthorisationRequest,
+        tags: EmvTags,
         amount: int,
         now: datetime,
     ) -> Arc | None:
@@ -108,7 +108,7 @@ class AuthorisationService:
         _, hour_taps = self._approved_since(card.pan, now - HOURLY_WINDOW)
         code = policy_decline_code(
             card.revoked,
-            request.tags.tag_5f2a == CARD_CURRENCY,
+            tags.tag_5f2a == CARD_CURRENCY,
             amount,
             limits.per_tap_max,
             limits.daily_max,
@@ -129,4 +129,4 @@ class AuthorisationService:
 
 
 def _decline(arc: Arc) -> AuthorisationResponse:
-    return AuthorisationResponse(approved=False, arc=arc, arpc=None, csu=None)
+    return AuthorisationResponse(arc=arc, issuer_authentication_data=None)

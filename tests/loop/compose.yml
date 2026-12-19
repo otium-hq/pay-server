@@ -11,7 +11,8 @@ services:
       PAY_REGISTER_TOKEN: loop-register-token
     # Reason: a fresh card registry every run, so the loop's card is always card #1
     tmpfs: [/data]
-    ports: ["127.0.0.1:18000:8000"]
+    # 35963 is the terminal's vpcd listener, published here as the terminal shares this network namespace
+    ports: ["127.0.0.1:18000:8000", "127.0.0.1:35963:35963"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/')"]
       interval: 1s
@@ -22,8 +23,9 @@ services:
     environment:
       # emvpt reads the register token as its generic bearer token
       AUTHORISATION_BEARER_TOKEN: loop-register-token
-      AUTHORISATION_URL: http://pay-server:8000/authorisations
-    ports: ["127.0.0.1:35963:35963"]
+      # Reason: emvpt allows plain http only to loopback, so the terminal shares pay-server's network namespace
+      AUTHORISATION_URL: http://127.0.0.1:8000/authorisations
+    network_mode: "service:pay-server"
     depends_on:
       pay-server:
         condition: service_healthy

@@ -14,7 +14,7 @@ PAY_SERVER_URL=http://127.0.0.1:18000
 # Reason: test tokens, the same ones compose.yml gives the loop's pay-server
 OWNER_TOKEN=loop-owner-token
 REGISTER_TOKEN=loop-register-token
-DECLINED='{"approved":false,"arc":"3035","arpc":null,"csu":null}'
+DECLINED='{"arc":"3035","issuer_authentication_data":null}'
 REVOKED_ARC='arc: "3632"'
 
 work=$(mktemp -d)

@@ -7,9 +7,12 @@ from src.authorisation.authorisation_models import (
     Arc,
     AuthorisationRequest,
     AuthorisationResponse,
+    CardData,
     EmvTags,
+    SentDol,
 )
 from src.authorisation.authorisation_service import CSU, AuthorisationService
+from src.authorisation.test_dol import CDOL1
 from src.key.key_service import KEY_LIFETIME
 from src.key.otium_hmac import cryptogram, derive_atc_key
 from src.key.test_key_service import NOW, TEST_IMK, Issuer
@@ -44,38 +47,40 @@ def tap_request(
     pan: str, atc: int, key: bytes, amount: int = 1000, currency: str = "0840"
 ) -> AuthorisationRequest:
     """The register's tap check for a purchase signed with `key`, the phone's key for this ATC."""
-    tags = EmvTags.model_validate(
-        {
-            "9F02": f"{amount:012d}",
-            "9F03": "000000000000",
-            "9F1A": "0840",
-            "95": "0000000000",
-            "5F2A": currency,
-            "9A": "261209",
-            "9C": "00",
-            "9F37": "12345678",
-            "82": "0000",
-            "9F36": f"{atc:04X}",
-            "9F10": "06011203A00000",
-            "9F26": "0000000000000000",
-        }
+    # CDOL1 Related Data, in CDOL1 order
+    terminal = {
+        "9F02": f"{amount:012d}",
+        "9F03": "000000000000",
+        "9F1A": "0840",
+        "95": "0000000000",
+        "5F2A": currency,
+        "9A": "261209",
+        "9C": "00",
+        "9F37": "12345678",
+    }
+    card = {"9F27": "80", "82": "0000", "9F36": f"{atc:04X}", "9F10": "06011203A00000"}
+    tags = EmvTags.model_validate(terminal | card | {"9F26": "0000000000000000"})
+    card["9F26"] = cryptogram(key, tags).hex().upper()
+    return AuthorisationRequest(
+        pan=pan,
+        psn="01",
+        dol=SentDol(tag="8C", value=CDOL1, data="".join(terminal.values())),
+        card=CardData.model_validate(card),
     )
-    tags.tag_9f26 = cryptogram(key, tags).hex().upper()
-    return AuthorisationRequest(pan=pan, psn="01", tags=tags)
 
 
 def test_approves_a_tap_with_its_atcs_key() -> None:
-    """A tap signed with the ATC's key is approved with a CVN 18 Method 2 ARPC."""
+    """A tap signed with the ATC's key is approved, 91 being its CVN 18 Method 2 ARPC then the CSU."""
     # Arrange
     shop = Shop()
     request = shop.tap(1)
     arpc = VisaCVN18(TEST_IMK, TEST_IMK, TEST_IMK, shop.pan, "01").generate_arpc(
-        tag_9f26=bytes.fromhex(request.tags.tag_9f26),
+        tag_9f26=bytes.fromhex(request.card.tag_9f26),
         tag_9f36=bytes.fromhex("0001"),
         csu=bytes.fromhex(CSU),
     )
     expected = AuthorisationResponse(
-        approved=True, arc=Arc.APPROVED, arpc=arpc.hex().upper(), csu=CSU
+        arc=Arc.APPROVED, issuer_authentication_data=arpc.hex().upper() + CSU
     )
 
     # Act
@@ -86,13 +91,11 @@ def test_approves_a_tap_with_its_atcs_key() -> None:
 
 
 def test_declines_an_unknown_card() -> None:
-    """A card pay-server didn't issue is declined 05 without an ARPC."""
+    """A card pay-server didn't issue is declined 05 without Issuer Authentication Data."""
     # Arrange
     shop = Shop()
     request = shop.tap(1).model_copy(update={"pan": "4761739001010028"})
-    expected = AuthorisationResponse(
-        approved=False, arc=Arc.DECLINED, arpc=None, csu=None
-    )
+    expected = AuthorisationResponse(arc=Arc.DECLINED, issuer_authentication_data=None)
 
     # Act
     actual = shop.authorisations.authorise(request, NOW)
@@ -145,7 +148,7 @@ def test_declines_a_wrong_cryptogram_without_spending_the_key() -> None:
     shop = Shop()
     genuine = shop.tap(1)
     tampered = genuine.model_copy(deep=True)
-    tampered.tags.tag_9f02 = "000000099999"
+    tampered.dol.data = "000000099999" + genuine.dol.data[12:]
 
     # Act
     actual = (shop.arc(tampered), shop.arc(genuine))
