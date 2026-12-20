@@ -42,5 +42,5 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
 def attesting_client(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[TestClient]:
-    """App client that requires Google-rooted attestation, like the tower."""
+    """App client that requires Google-rooted attestation, like a deployed pay-server."""
     yield from _client(tmp_path, monkeypatch, require_attestation=True)

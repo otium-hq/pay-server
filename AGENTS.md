@@ -238,7 +238,7 @@ When engaging in TDD:
 
 ## FastAPI Project Guidelines ⚡
 ###  NestJS Style Conventions
-- **Use classy-fastapi patterns** established in the `foo` sample resource. This mirrors nestjs convention.
+- **Use classy-fastapi patterns** as the existing resources do (e.g. `card/`). This mirrors nestjs convention.
 ### Validation & Documentation
 - **Use Pydantic for validation** and automatic OpenAPI generation
 - **Document with OpenAPI decorators** - `response_model=`, `summary=`, `description=`
@@ -299,7 +299,7 @@ After generation, wire the module into `src/app_module.py`:
 
 
 ## Integration Testing Strategy
-- **Skip controller unit tests** (`--no-spec` flag) - replaced by integration tests
+- **Skip controller unit tests** (`--no-spec` flag) - integration tests cover controllers
 - **Keep service unit tests** - test business logic in isolation
 - **Use testcontainers for integration tests** - test actual HTTP endpoints with real database
 - **Integration tests in `tests/` directory** with `test_` prefix

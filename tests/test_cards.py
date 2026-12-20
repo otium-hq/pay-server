@@ -22,7 +22,7 @@ def test_post_cards_issues_a_card_without_key_material(client: TestClient) -> No
 def test_post_cards_refuses_unattested_keys_when_attestation_is_on(
     attesting_client: TestClient,
 ) -> None:
-    """The tower only binds cards to keys attested under Google's roots."""
+    """A deployed pay-server only binds cards to keys attested under Google's roots."""
     # Arrange
     body = Phone().setup(attested=False).model_dump(mode="json")
 
