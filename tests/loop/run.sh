@@ -3,13 +3,14 @@
 # the card. The card sets itself up through POST /cards and replenishes its single-use keys like the phone does.
 # Passes when a tap is approved online, a replay of its authorisation request is declined, and after the owner revokes
 # the card its next tap is declined as revoked (ARC 62).
-# Run: tests/loop/run.sh   (PAY_CLIENT_DIR and EMVPT_DIR default to the checkouts next to pay-server)
+# Run: tests/loop/run.sh   (PAY_CLIENT_DIR defaults to the checkout next to pay-server)
 set -euo pipefail
 
 LOOP_DIR=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$LOOP_DIR/../../.." && pwd)
 PAY_CLIENT_DIR=${PAY_CLIENT_DIR:-$ROOT/pay-client}
-EMVPT_DIR=${EMVPT_DIR:-$ROOT/emvpt}
+# Reason: a pinned commit, since upstream tags no releases
+EMVPT=https://github.com/mrautio/emvpt.git#5e79d724a12b7acc463ceb965295f220b3e53bd0
 PAY_SERVER_URL=http://127.0.0.1:18000
 # Reason: test tokens, the same ones compose.yml gives the loop's pay-server
 OWNER_TOKEN=loop-owner-token
@@ -32,7 +33,7 @@ fail() {
 }
 tap() { timeout 60 docker compose -f "$LOOP_DIR/compose.yml" exec -T terminal tap || true; }
 
-docker buildx build -q --load --build-context emvpt="$EMVPT_DIR" -t pay-loop-terminal "$LOOP_DIR" >/dev/null
+docker buildx build -q --load --build-context emvpt="$EMVPT" -t pay-loop-terminal "$LOOP_DIR" >/dev/null
 # Reason: down first so a leftover pay-server never carries cards over, the loop always starts from card #1
 compose down -t 1 >/dev/null 2>&1 || true
 compose up -d --build --wait

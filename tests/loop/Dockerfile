@@ -16,6 +16,7 @@ RUN apt-get update \
 # Reason: same layout as the source tree, settings_pay_server.yaml points at ../emvpt/src/config relative to the cwd
 COPY --from=emvpt emvpt/src/config /emvpt/emvpt/src/config
 COPY --from=emvpt terminalsimulator/config /emvpt/terminalsimulator/config
+COPY settings_pay_server.yaml /emvpt/terminalsimulator/config/
 COPY --from=builder /src/terminalsimulator/target/release/terminalsimulator /usr/local/bin/
 COPY tap /usr/local/bin/
 WORKDIR /emvpt/terminalsimulator
